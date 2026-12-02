@@ -64,6 +64,21 @@ describe('Customer.io In-App Plugin', () => {
     expect(Gist.clearUserToken).toBeCalledTimes(1)
   })
 
+  it('passes hideInboxUI to gist', async () => {
+    analytics = new Analytics({ writeKey: 'foo' })
+    await analytics.register(
+      InAppPlugin({
+        siteId: 'siteid',
+        hideInboxUI: true,
+      } as InAppPluginSettings),
+      pageEnrichment
+    )
+
+    expect(Gist.setup).toHaveBeenLastCalledWith(
+      expect.objectContaining({ hideInboxUI: true })
+    )
+  })
+
   it('should set gist route on page()', async () => {
     await analytics.page('testpage')
     expect(Gist.setCurrentRoute).toBeCalledWith('testpage')

@@ -52,6 +52,8 @@ export type InAppPluginSettings = {
    * Defaults to `'default'` (light) when not specified.
    */
   colorScheme?: GistConfig['colorScheme']
+  /** Hides the inbox bell and panel the SDK draws. Messages still reach inbox(). */
+  hideInboxUI?: GistConfig['hideInboxUI']
 }
 
 /**
@@ -428,6 +430,7 @@ export function InAppPlugin(settings: InAppPluginSettings): Plugin {
         useAnonymousSession: settings.anonymousInApp,
         colorScheme: settings.colorScheme,
         embedOnly: settings.embedOnly,
+        hideInboxUI: settings.hideInboxUI,
       })
       _gistLoaded = true
       listenForUserJwtRejections()
