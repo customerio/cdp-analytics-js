@@ -64,6 +64,27 @@ describe('Customer.io In-App Plugin', () => {
     expect(Gist.clearUserToken).toBeCalledTimes(1)
   })
 
+  it('passes endpoints to gist-web for a site behind a reverse proxy', async () => {
+    const endpoints = {
+      queue: 'https://cio.example.com/consumer',
+      realtime: 'https://cio.example.com/realtime',
+      renderer: 'https://cio.example.com/renderer',
+    }
+
+    analytics = new Analytics({ writeKey: 'foo' })
+    await analytics.register(
+      InAppPlugin({ siteId: 'siteid', endpoints }),
+      pageEnrichment
+    )
+
+    expect(Gist.setup).toHaveBeenLastCalledWith({
+      env: 'prod',
+      logging: undefined,
+      siteId: 'siteid',
+      endpoints,
+    })
+  })
+
   it('should set gist route on page()', async () => {
     await analytics.page('testpage')
     expect(Gist.setCurrentRoute).toBeCalledWith('testpage')

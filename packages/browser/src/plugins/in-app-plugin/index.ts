@@ -15,6 +15,7 @@ import Gist, {
   type GistConfig,
   type ColorScheme,
   type EmbedPayload,
+  type GistEndpoints,
 } from 'customerio-gist-web'
 import {
   pendingUserJwts,
@@ -24,7 +25,7 @@ import type { InboxAPI, InboxMessage, GistInboxMessage, InboxActionConfig, Inbox
 import { createInboxAPI } from './inbox_messages'
 
 export { InAppEvents, InboxEvents }
-export type { InboxAPI, InboxMessage, ColorScheme }
+export type { InboxAPI, InboxMessage, ColorScheme, GistEndpoints }
 
 export type InAppPluginSettings = {
   siteId?: string
@@ -52,6 +53,20 @@ export type InAppPluginSettings = {
    * Defaults to `'default'` (light) when not specified.
    */
   colorScheme?: GistConfig['colorScheme']
+  /**
+   * Sends in-app traffic through a reverse proxy on the site's own domain.
+   * Each URL replaces one of Customer.io's in-app hosts:
+   * - `queue` — the message queue, such as `https://cio.example.com/consumer`
+   * - `realtime` — the realtime stream, such as `https://cio.example.com/realtime`
+   * - `renderer` — the renderer that draws each message, such as
+   *   `https://cio.example.com/renderer`, with no version: the SDK adds it
+   *
+   * Each URL left out keeps Customer.io's host. The proxy has to keep the
+   * renderer's frames on its own host, as `GistEndpoints['renderer']`
+   * describes. Messages built in the legacy in-app editor still load from
+   * Customer.io directly.
+   */
+  endpoints?: GistConfig['endpoints']
 }
 
 /**
@@ -428,6 +443,7 @@ export function InAppPlugin(settings: InAppPluginSettings): Plugin {
         useAnonymousSession: settings.anonymousInApp,
         colorScheme: settings.colorScheme,
         embedOnly: settings.embedOnly,
+        endpoints: settings.endpoints,
       })
       _gistLoaded = true
       listenForUserJwtRejections()
