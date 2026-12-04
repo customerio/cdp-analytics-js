@@ -64,7 +64,8 @@ export type InAppPluginSettings = {
    * Each URL left out keeps Customer.io's host. The proxy has to keep the
    * renderer's frames on its own host, as `GistEndpoints['renderer']`
    * describes. Messages built in the legacy in-app editor still load from
-   * Customer.io directly.
+   * Customer.io directly. Fonts and images a message links keep loading from
+   * their own hosts.
    */
   endpoints?: GistConfig['endpoints']
 }
