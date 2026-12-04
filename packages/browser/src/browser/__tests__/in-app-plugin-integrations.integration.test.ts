@@ -120,4 +120,25 @@ describe('In-App Plugin integrations option', () => {
       expect.objectContaining({ siteId: 'cdn-site-id', embedOnly: true })
     )
   })
+
+  it('passes endpoints from load options alongside a workspace siteId', async () => {
+    const endpoints = {
+      queue: 'https://cio.example.com/consumer',
+      realtime: 'https://cio.example.com/realtime',
+      renderer: 'https://cio.example.com/renderer',
+    }
+
+    const [analytics] = await AnalyticsBrowser.load(
+      { writeKey: 'foo' },
+      { integrations: { [inAppPluginName]: { endpoints } } }
+    )
+
+    const inApp = analytics.queue.plugins.find(
+      (p) => p.name === inAppPluginName
+    )
+    expect(inApp).toBeDefined()
+    expect(Gist.setup).toHaveBeenCalledWith(
+      expect.objectContaining({ siteId: 'cdn-site-id', endpoints })
+    )
+  })
 })
