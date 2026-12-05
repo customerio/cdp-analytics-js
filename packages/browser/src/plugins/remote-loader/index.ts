@@ -175,9 +175,11 @@ export async function remoteLoader(
       if (isPluginDisabled(userIntegrations, remotePlugin)) return
       try {
         // The settings give plugin URLs on the region's host, cdp.customer.io
-        // or cdp-eu.customer.io. Loading them from the CDN host keeps them on
-        // a proxy that cdnURL or the snippet's _cdn points at.
-        const defaultCdn = /^https:\/\/cdp(-eu)?\.customer\.io(?=\/|$)/
+        // or cdp-eu.customer.io. When the CDN host is a proxy, which cdnURL or
+        // the snippet points at, the plugins load through it too.
+        const defaultCdn = /^https:\/\/cdp(?:-eu)?\.customer\.io(?=\/|$)/
+        const toCdn = (url: string): string =>
+          defaultCdn.test(cdn) ? url : url.replace(defaultCdn, cdn)
         if (obfuscate) {
           const urlSplit = remotePlugin.url.split('/')
           const name = urlSplit[urlSplit.length - 2]
@@ -186,14 +188,14 @@ export async function remoteLoader(
             btoa(name).replace(/=/g, '')
           )
           try {
-            await loadScript(obfuscatedURL.replace(defaultCdn, cdn))
+            await loadScript(toCdn(obfuscatedURL))
           } catch (error) {
             // Due to syncing concerns it is possible that the obfuscated action destination (or requested version) might not exist.
             // We should use the unobfuscated version as a fallback.
-            await loadScript(remotePlugin.url.replace(defaultCdn, cdn))
+            await loadScript(toCdn(remotePlugin.url))
           }
         } else {
-          await loadScript(remotePlugin.url.replace(defaultCdn, cdn))
+          await loadScript(toCdn(remotePlugin.url))
         }
 
         const libraryName = remotePlugin.libraryName

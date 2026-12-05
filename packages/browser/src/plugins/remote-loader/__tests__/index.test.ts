@@ -114,9 +114,11 @@ describe('Remote Loader', () => {
     )
   })
 
-  it('should load an obfuscated script on the EU host from a custom CDN', async () => {
+  it('should load an obfuscated script on the EU host, and its fallback, from a custom CDN', async () => {
     window.analytics = {}
     window.analytics._cdn = 'https://proxy.example.com/cio'
+    // The obfuscated file can be missing, and the loader then loads the plain one.
+    jest.mocked(loader.loadScript).mockRejectedValueOnce(new Error('404'))
     await remoteLoader(
       {
         integrations: {},
@@ -124,7 +126,7 @@ describe('Remote Loader', () => {
           {
             name: 'remote plugin',
             creationName: 'remote plugin',
-            url: 'https://cdp-eu.customer.io/v1/analytics-js/actions/plugin/file.js',
+            url: 'https://cdp-eu.customer.io/v1/analytics-js/actions/file.js',
             libraryName: 'testPlugin',
             settings: {},
           },
@@ -135,9 +137,40 @@ describe('Remote Loader', () => {
       true
     )
 
-    const btoaName = btoa('plugin').replace(/=/g, '')
+    const btoaName = btoa('actions').replace(/=/g, '')
+    expect(loader.loadScript).toHaveBeenNthCalledWith(
+      1,
+      `https://proxy.example.com/cio/v1/analytics-js/${btoaName}/file.js`
+    )
+    expect(loader.loadScript).toHaveBeenNthCalledWith(
+      2,
+      'https://proxy.example.com/cio/v1/analytics-js/actions/file.js'
+    )
+  })
+
+  it('should keep a script on the EU host when the CDN host is ours', async () => {
+    // No _cdn and no snippet script tag, so the CDN host falls back to
+    // https://cdp.customer.io, as for an npm site with no cdnURL.
+    window.analytics = {}
+    await remoteLoader(
+      {
+        integrations: {},
+        remotePlugins: [
+          {
+            name: 'remote plugin',
+            creationName: 'remote plugin',
+            url: 'https://cdp-eu.customer.io/v1/analytics-js/actions/file.js',
+            libraryName: 'testPlugin',
+            settings: {},
+          },
+        ],
+      },
+      {},
+      {}
+    )
+
     expect(loader.loadScript).toHaveBeenCalledWith(
-      `https://proxy.example.com/cio/v1/analytics-js/actions/${btoaName}/file.js`
+      'https://cdp-eu.customer.io/v1/analytics-js/actions/file.js'
     )
   })
 
