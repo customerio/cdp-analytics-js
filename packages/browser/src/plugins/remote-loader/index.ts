@@ -174,7 +174,10 @@ export async function remoteLoader(
     async (remotePlugin) => {
       if (isPluginDisabled(userIntegrations, remotePlugin)) return
       try {
-        const defaultCdn = new RegExp('https://cdp.customer.io')
+        // The settings give plugin URLs on the region's host, cdp.customer.io
+        // or cdp-eu.customer.io. Loading them from the CDN host keeps them on
+        // a proxy that cdnURL or the snippet's _cdn points at.
+        const defaultCdn = /^https:\/\/cdp(-eu)?\.customer\.io(?=\/|$)/
         if (obfuscate) {
           const urlSplit = remotePlugin.url.split('/')
           const name = urlSplit[urlSplit.length - 2]

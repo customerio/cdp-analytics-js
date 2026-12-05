@@ -89,6 +89,83 @@ describe('Remote Loader', () => {
     expect(loader.loadScript).toHaveBeenCalledWith('foo.com/actions/file.js')
   })
 
+  it('should load a script on the EU host from a custom CDN', async () => {
+    window.analytics = {}
+    window.analytics._cdn = 'https://proxy.example.com/cio'
+    await remoteLoader(
+      {
+        integrations: {},
+        remotePlugins: [
+          {
+            name: 'remote plugin',
+            creationName: 'remote plugin',
+            url: 'https://cdp-eu.customer.io/v1/analytics-js/actions/file.js',
+            libraryName: 'testPlugin',
+            settings: {},
+          },
+        ],
+      },
+      {},
+      {}
+    )
+
+    expect(loader.loadScript).toHaveBeenCalledWith(
+      'https://proxy.example.com/cio/v1/analytics-js/actions/file.js'
+    )
+  })
+
+  it('should load an obfuscated script on the EU host from a custom CDN', async () => {
+    window.analytics = {}
+    window.analytics._cdn = 'https://proxy.example.com/cio'
+    await remoteLoader(
+      {
+        integrations: {},
+        remotePlugins: [
+          {
+            name: 'remote plugin',
+            creationName: 'remote plugin',
+            url: 'https://cdp-eu.customer.io/v1/analytics-js/actions/plugin/file.js',
+            libraryName: 'testPlugin',
+            settings: {},
+          },
+        ],
+      },
+      {},
+      {},
+      true
+    )
+
+    const btoaName = btoa('plugin').replace(/=/g, '')
+    expect(loader.loadScript).toHaveBeenCalledWith(
+      `https://proxy.example.com/cio/v1/analytics-js/actions/${btoaName}/file.js`
+    )
+  })
+
+  it('should keep a script on another host', async () => {
+    window.analytics = {}
+    window.analytics._cdn = 'https://proxy.example.com/cio'
+    await remoteLoader(
+      {
+        integrations: {},
+        remotePlugins: [
+          {
+            name: 'remote plugin',
+            creationName: 'remote plugin',
+            url: 'https://cdp.customer.io.example.com/actions/file.js',
+            libraryName: 'testPlugin',
+            settings: {},
+          },
+        ],
+      },
+      {},
+      {}
+    )
+
+    expect(loader.loadScript).toHaveBeenCalledWith(
+      'https://cdp.customer.io.example.com/actions/file.js'
+    )
+  })
+
   it('should attempt calling the library', async () => {
     await remoteLoader(
       {
