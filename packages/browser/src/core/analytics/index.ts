@@ -13,7 +13,11 @@ import {
 import type { FormArgs, LinkArgs } from '../auto-track'
 import { isOffline } from '../connection'
 import { Context } from '../context'
-import { dispatch, Emitter } from '@customerio/cdp-analytics-core'
+import {
+  dispatch,
+  Emitter,
+  invokeCallback,
+} from '@customerio/cdp-analytics-core'
 import {
   Callback,
   EventFactory,
@@ -235,9 +239,10 @@ export class Analytics
     const signedIn = signedInUser(this)
     if (signedIn && id && id !== signedIn) {
       console.warn('identify() ignored: setUserJwt() signed in another user')
-      return new Context(
+      const ignored = new Context(
         this.eventFactory.identify(signedIn, {}, options, this.integrations)
       )
+      return callback ? invokeCallback(ignored, callback, 0) : ignored
     }
 
     this._user.identify(id, _traits)

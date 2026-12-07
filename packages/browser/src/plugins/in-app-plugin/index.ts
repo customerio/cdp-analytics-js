@@ -21,6 +21,7 @@ import {
   pendingUserJwts,
   pendingUserJwtCatchUps,
   signIn,
+  userJwtFor,
   userJwtRejectedEvent,
 } from '../../core/analytics/pending-user-jwt'
 import type { InboxAPI, InboxMessage, GistInboxMessage, InboxActionConfig, InboxMessageActionParams } from './inbox_messages'
@@ -158,7 +159,13 @@ export function InAppPlugin(settings: InAppPluginSettings): Plugin {
     if (!settings.events) return
 
     _eventTarget.addEventListener(InAppEvents.UserJwtRejected, settings.events)
+    // gist-web and the Pipelines API can both refuse the signed-in user's
+    // JWT, which the listener hears about once.
+    let reported: string | undefined
     const report = (rejection: any): void => {
+      const jwt = userJwtFor(_analytics, _analytics.user().id())
+      if (jwt && jwt === reported) return
+      reported = jwt
       _eventTarget.dispatchEvent(
         newEvent(InAppEvents.UserJwtRejected, { reason: rejection?.reason })
       )

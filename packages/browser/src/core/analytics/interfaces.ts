@@ -97,9 +97,9 @@ export interface AnalyticsCore extends CoreAnalytics {
    */
   inbox?(...topics: string[]): InboxAPI
   /**
-   * Signs in the person named by the JWT the site's backend signed, and sends
-   * it with their Pipelines and in-app requests. `null` withdraws it. Callable
-   * before the SDK loads. A rejection emits `user-jwt-rejected` with a reason.
+   * Signs in the person named by the JWT the site's backend signed and sends
+   * it with their requests. `null` withdraws it; `reset()` signs them out.
+   * Set before load, it goes with the first request, after any waiting reset.
    */
   setUserJwt?(jwt: string | null): void
 }

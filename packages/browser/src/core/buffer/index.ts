@@ -3,7 +3,7 @@ import { Context } from '../context'
 import { isThenable } from '../../lib/is-thenable'
 import { AnalyticsBrowserCore } from '../analytics/interfaces'
 import { version } from '../../generated/version'
-import { pendingUserJwts } from '../analytics/pending-user-jwt'
+import { pendingUserJwts, signOut } from '../analytics/pending-user-jwt'
 
 /**
  * The names of any AnalyticsBrowser methods that also exist on Analytics
@@ -86,6 +86,7 @@ export const flushSetUserJwt = (
 ): void => {
   if (buffer.getCalls('reset').length > 0) {
     pendingUserJwts.delete(analytics)
+    signOut(analytics)
     return
   }
   flushSyncAnalyticsCalls('setUserJwt', analytics, buffer)

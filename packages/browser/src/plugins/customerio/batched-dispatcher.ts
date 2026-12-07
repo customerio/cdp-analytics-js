@@ -139,8 +139,10 @@ export default function batch(remote: string, config?: BatchingDispatchConfig) {
   ): Promise<unknown> {
     const user = (body as CustomerioEvent).userId
     if (user) {
-      // Another person's event starts a new batch when either has a JWT.
-      if (batchUser && batchUser !== user && (batchJwt || userJwt)) {
+      // A batch with a JWT ends when another person's event arrives, or
+      // when its own person's JWT is withdrawn, so it still goes out signed.
+      const signed = batchJwt || userJwt
+      if (batchUser && signed && (batchUser !== user || !userJwt)) {
         void flush()
       }
       batchUser = user

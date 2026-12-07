@@ -27,22 +27,19 @@ export function isRetryableStatus(status: number): boolean {
 }
 
 /**
- * The request for one upload. The user JWT goes in a header, except on a
- * keepalive request, which may outlive the page: there it goes in the body,
- * as for a beacon, so the request needs no CORS preflight.
+ * The request for one upload. The user JWT goes in the body, next to the
+ * write key: a header would turn the upload into a preflighted CORS request.
  */
 export function upload(
   body: object,
   keepalive?: boolean,
   userJwt?: string
 ): RequestInit {
-  const headers: Record<string, string> = { 'Content-Type': 'text/plain' }
-  if (userJwt && !keepalive) headers['X-CIO-User-JWT'] = userJwt
   return {
     keepalive,
-    headers,
+    headers: { 'Content-Type': 'text/plain' },
     method: 'post',
-    body: JSON.stringify(userJwt && keepalive ? { ...body, userJwt } : body),
+    body: JSON.stringify(userJwt ? { ...body, userJwt } : body),
   }
 }
 
