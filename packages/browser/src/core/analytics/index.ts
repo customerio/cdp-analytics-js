@@ -48,7 +48,12 @@ import { version } from '../../generated/version'
 import { PriorityQueue } from '../../lib/priority-queue'
 import { getGlobal } from '../../lib/get-global'
 import { AnalyticsClassic, AnalyticsCore } from './interfaces'
-import { pendingUserJwts } from './pending-user-jwt'
+import {
+  pendingUserJwts,
+  signedInUser,
+  signIn,
+  signOut,
+} from './pending-user-jwt'
 import { setGlobalAnalytics } from '../../lib/global-analytics-helper'
 
 const deprecationWarning =
@@ -225,6 +230,16 @@ export class Analytics
       ...args
     )
 
+    // While a user JWT has signed someone in, identify() only updates that
+    // person's traits, so a call that names anyone else is dropped.
+    const signedIn = signedInUser(this)
+    if (signedIn && id && id !== signedIn) {
+      console.warn('identify() ignored: setUserJwt() signed in another user')
+      return new Context(
+        this.eventFactory.identify(signedIn, {}, options, this.integrations)
+      )
+    }
+
     this._user.identify(id, _traits)
     const CustomerioEvent = this.eventFactory.identify(
       this._user.id(),
@@ -380,6 +395,7 @@ export class Analytics
     // Cleared before the in-app plugin hears about the reset, so a JWT handed
     // over right after reset() is the one that stays.
     pendingUserJwts.delete(this)
+    signOut(this)
     this.emit('reset')
   }
 
@@ -442,15 +458,13 @@ export class Analytics
   }
 
   /**
-   * Hands the in-app plugin the JWT the site's backend signed for the
-   * signed-in person, which gist-web sends with its requests to Gist. `null`
-   * withdraws a JWT this page handed over; `reset()` signs the person out.
-   * Until the plugin has loaded, the JWT is kept for it, and the plugin gives
-   * it to gist-web before its first request; the plugin replaces this method
-   * once it loads.
+   * Signs in the person named by the JWT the site's backend signed, as
+   * identify() would, and sends it with their Pipelines and in-app requests.
+   * `null` withdraws it. The in-app plugin replaces this method once it loads.
    */
   setUserJwt(jwt: string | null): void {
     pendingUserJwts.set(this, jwt)
+    signIn(this, jwt)
   }
 
   async queryString(query: string): Promise<Context[]> {

@@ -1,5 +1,10 @@
 import { Facade } from '@segment/facade'
 import { Analytics } from '../../core/analytics'
+import {
+  userJwtEvent,
+  userJwtFor,
+  userJwtRejectedEvent,
+} from '../../core/analytics/pending-user-jwt'
 import { LegacySettings } from '../../browser'
 import { isOffline } from '../../core/connection'
 import { Context } from '../../core/context'
@@ -67,7 +72,7 @@ export function customerio(
   // Attach `pagehide` before buffer is created so that inflight events are added
   // to the buffer before the buffer persists events in its own `pagehide` handler.
   window.addEventListener('pagehide', () => {
-    buffer.push(...Array.from(inflightEvents))
+    buffer.push(...Array.from(inflightEvents), ...held.splice(0))
     inflightEvents.clear()
   })
 
@@ -80,6 +85,9 @@ export function customerio(
 
   const supersession = deviceSupersession()
   const inflightEvents = new Set<Context>()
+  // Events the API refused for their user JWT, waiting for the next one.
+  const held: Context[] = []
+  let rejectedJwt: string | undefined
   const flushing = false
 
   const apiHost = settings?.apiHost ?? 'cdp.customer.io/v1'
@@ -112,6 +120,33 @@ export function customerio(
     // eslint-disable-next-line @typescript-eslint/no-use-before-define
     scheduleFlush(flushing, buffer, customerio, scheduleFlush)
     return ctx
+  }
+
+  // A new JWT sends the held events again, within the attempt limit.
+  analytics.on(userJwtEvent, () => {
+    if (!held.length) return
+    held.splice(0).forEach((ctx) => buffer.pushWithBackoff(ctx))
+    // eslint-disable-next-line @typescript-eslint/no-use-before-define
+    scheduleFlush(flushing, buffer, customerio, scheduleFlush)
+  })
+
+  // Holds an event whose JWT the API rejected, and reports each JWT once.
+  function rejected(
+    res: Response | undefined,
+    ctx: Context,
+    userJwt?: string
+  ): Promise<boolean> {
+    return Promise.resolve()
+      .then(() => res?.status === 401 && res.json())
+      .catch(() => false)
+      .then((answer) => {
+        if (!answer || answer.error !== 'user_jwt_rejected') return false
+        if (held.push(ctx) === 1 || rejectedJwt !== userJwt) {
+          rejectedJwt = userJwt
+          analytics.emit(userJwtRejectedEvent, { reason: answer.reason })
+        }
+        return true
+      })
   }
 
   async function send(ctx: Context): Promise<Context> {
@@ -152,29 +187,36 @@ export function customerio(
       json = onAlias(analytics, json)
     }
 
+    const body = normalize(analytics, json, settings, integrations)
+    // Kept off the event, so the JWT is never persisted with a queued one.
+    const userJwt = userJwtFor(analytics, (body as JSON).userId)
+
     return (lifecycle ? deviceClient : client)
       .dispatch(
         `${remote}/${path}`,
-        normalize(analytics, json, settings, integrations),
+        body,
         // The batching dispatcher reports a failed batch after this resolves.
-        () => retry(ctx)
+        () => retry(ctx),
+        userJwt
       )
-      .then((response) => {
-        if (lifecycle) {
-          const { ok, status } = response as Response
-          const terminalDelete =
-            ctx.event.event === 'Device Deleted' &&
-            status >= 400 &&
-            status < 500 &&
-            !isRetryableStatus(status)
-          if (!ok && !terminalDelete)
-            throw new Error('Web push device request was not accepted.')
-          if (ok) acceptDevice(ctx)
-          else finalizeDevice(ctx)
-          analytics.emit(deviceDeliveryEvent, ctx)
-        }
-        return ctx
-      })
+      .then((response) =>
+        rejected(response as Response, ctx, userJwt).then((wasRejected) => {
+          if (lifecycle && !wasRejected) {
+            const { ok, status } = response as Response
+            const terminalDelete =
+              ctx.event.event === 'Device Deleted' &&
+              status >= 400 &&
+              status < 500 &&
+              !isRetryableStatus(status)
+            if (!ok && !terminalDelete)
+              throw new Error('Web push device request was not accepted.')
+            if (ok) acceptDevice(ctx)
+            else finalizeDevice(ctx)
+          }
+          if (lifecycle) analytics.emit(deviceDeliveryEvent, ctx)
+          return ctx
+        })
+      )
       .catch(() => retry(ctx))
       .finally(() => {
         inflightEvents.delete(ctx)

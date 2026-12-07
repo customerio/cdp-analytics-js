@@ -1,7 +1,7 @@
 import { CustomerioEvent } from '../../core/events'
 import { fetch } from '../../lib/fetch'
 import { onPageLeave } from '../../lib/on-page-leave'
-import { isRetryableStatus } from './fetch-dispatcher'
+import { isRetryableStatus, upload } from './fetch-dispatcher'
 
 export type BatchingDispatchConfig = {
   size?: number
@@ -46,6 +46,10 @@ function chunks(batch: object[]): Array<object[]> {
 
 export default function batch(remote: string, config?: BatchingDispatchConfig) {
   let buffer: object[] = []
+  // The batch's signed-in user and their JWT. A batch holds one person's
+  // events, so the API can check every event against the one JWT.
+  let batchUser: string | undefined
+  let batchJwt: string | undefined
   let pageUnloaded = false
   // `dispatch` resolves before the batch is sent, so a failed batch reports
   // each of its events through the `onRetry` callback given with that event.
@@ -54,21 +58,17 @@ export default function batch(remote: string, config?: BatchingDispatchConfig) {
   const limit = config?.size ?? 10
   const timeout = config?.timeout ?? 5000
 
-  function sendBatch(batch: object[]) {
+  function sendBatch(batch: object[], userJwt?: string) {
     if (batch.length === 0) {
       return
     }
 
     const writeKey = (batch[0] as CustomerioEvent)?.writeKey
 
-    return fetch(`${remote}/b`, {
-      keepalive: pageUnloaded,
-      headers: {
-        'Content-Type': 'text/plain',
-      },
-      method: 'post',
-      body: JSON.stringify({ batch, writeKey }),
-    })
+    return fetch(
+      `${remote}/b`,
+      upload({ batch, writeKey }, pageUnloaded, userJwt)
+    )
       .then((res) => {
         if (isRetryableStatus(res.status)) {
           throw new Error(`Retryable response from server: ${res.status}`)
@@ -87,11 +87,18 @@ export default function batch(remote: string, config?: BatchingDispatchConfig) {
   }
 
   async function flush(): Promise<unknown> {
-    if (buffer.length) {
-      const batch = buffer
-      buffer = []
-      return sendBatch(batch)
+    const [batch, userJwt] = take()
+    if (batch.length) {
+      return sendBatch(batch, userJwt)
     }
+  }
+
+  // Empties the buffer and returns its events with their user's JWT.
+  function take(): [object[], string | undefined] {
+    const taken: [object[], string | undefined] = [buffer, batchJwt]
+    buffer = []
+    batchUser = batchJwt = undefined
+    return taken
   }
 
   let schedule: NodeJS.Timeout | undefined
@@ -117,10 +124,9 @@ export default function batch(remote: string, config?: BatchingDispatchConfig) {
       schedule = undefined
     }
 
-    if (buffer.length) {
-      const pending = buffer
-      buffer = []
-      const reqs = chunks(pending).map(sendBatch)
+    const [pending, userJwt] = take()
+    if (pending.length) {
+      const reqs = chunks(pending).map((chunk) => sendBatch(chunk, userJwt))
       Promise.all(reqs).catch(console.error)
     }
   })
@@ -128,8 +134,18 @@ export default function batch(remote: string, config?: BatchingDispatchConfig) {
   async function dispatch(
     _url: string,
     body: object,
-    onRetry?: () => void
+    onRetry?: () => void,
+    userJwt?: string
   ): Promise<unknown> {
+    const user = (body as CustomerioEvent).userId
+    if (user) {
+      // Another person's event starts a new batch when either has a JWT.
+      if (batchUser && batchUser !== user && (batchJwt || userJwt)) {
+        void flush()
+      }
+      batchUser = user
+      batchJwt = userJwt
+    }
     if (onRetry) retries.set(body, onRetry)
     buffer.push(body)
 

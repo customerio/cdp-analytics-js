@@ -20,6 +20,8 @@ import Gist, {
 import {
   pendingUserJwts,
   pendingUserJwtCatchUps,
+  signIn,
+  userJwtRejectedEvent,
 } from '../../core/analytics/pending-user-jwt'
 import type { InboxAPI, InboxMessage, GistInboxMessage, InboxActionConfig, InboxMessageActionParams } from './inbox_messages'
 import { createInboxAPI } from './inbox_messages'
@@ -156,11 +158,14 @@ export function InAppPlugin(settings: InAppPluginSettings): Plugin {
     if (!settings.events) return
 
     _eventTarget.addEventListener(InAppEvents.UserJwtRejected, settings.events)
-    Gist.events.on('userJwtRejected', (rejection: any) => {
+    const report = (rejection: any): void => {
       _eventTarget.dispatchEvent(
         newEvent(InAppEvents.UserJwtRejected, { reason: rejection?.reason })
       )
-    })
+    }
+    Gist.events.on('userJwtRejected', report)
+    // The Pipelines API's rejections reach the same listener.
+    _analytics.on(userJwtRejectedEvent, report)
   }
 
   async function setAnonymousId() {
@@ -430,6 +435,7 @@ export function InAppPlugin(settings: InAppPluginSettings): Plugin {
         pendingUserJwt = pendingUserJwts.get(instance)
         pendingUserJwts.delete(instance)
         instance.setUserJwt = (jwt: string | null): void => {
+          signIn(instance, jwt)
           void handOverUserJwt(jwt)
         }
         if (pendingUserJwt !== undefined) {

@@ -290,3 +290,58 @@ describe('analytics.setUserJwt', () => {
     }
   })
 })
+
+describe('a JWT that names its user', () => {
+  const part = (value: object) =>
+    Buffer.from(JSON.stringify(value)).toString('base64url')
+  const ada = `${part({ alg: 'RS256' })}.${part({
+    sub: 'cio_0a1b',
+    uid: 'ada',
+  })}.sig`
+
+  it('signs the user in everywhere when set while the SDK loads', async () => {
+    const analytics = AnalyticsBrowser.load({ writeKey: 'foo' })
+    void analytics.setUserJwt(ada)
+    const [instance] = await analytics
+    await instance.track('event')
+
+    expect(instance.user().id()).toBe('ada')
+    expect(gistCalls).toContain('setUserToken ada')
+    expect(gistJwt).toBe(ada)
+  })
+
+  it('signs the user in everywhere when set after the in-app plugin loaded', async () => {
+    const [instance] = await AnalyticsBrowser.load({ writeKey: 'foo' })
+    instance.setUserJwt(ada)
+    await instance.track('event')
+
+    expect(instance.user().id()).toBe('ada')
+    expect(gistCalls).toContain('setUserToken ada')
+    expect(gistJwt).toBe(ada)
+  })
+
+  it("tells the in-app plugin's events listener when Pipelines rejects it", async () => {
+    jest
+      .mocked(unfetch)
+      .mockImplementation(() => createSuccess({ integrations: {} }))
+    const [instance] = await AnalyticsBrowser.load({ writeKey: 'foo' })
+    const events = jest.fn()
+    await instance.register(InAppPlugin({ siteId: 'site-id', events }))
+
+    jest
+      .mocked(unfetch)
+      .mockImplementation(() =>
+        createSuccess({ error: 'user_jwt_rejected', reason: 'expired' }).then(
+          (res) => ({ ...res, ok: false, status: 401 })
+        )
+      )
+    instance.setUserJwt(ada)
+    await instance.track('event')
+
+    expect(events).toHaveBeenCalledTimes(1)
+    expect(events.mock.calls[0][0]).toMatchObject({
+      type: 'in-app:user-jwt-rejected',
+      detail: { reason: 'expired' },
+    })
+  })
+})

@@ -9,7 +9,8 @@ import { fetch } from '../../lib/fetch'
 export type Dispatcher = (
   url: string,
   body: object,
-  onRetry?: () => void
+  onRetry?: () => void,
+  userJwt?: string
 ) => Promise<unknown>
 
 export type StandardDispatcherConfig = {
@@ -25,16 +26,36 @@ export function isRetryableStatus(status: number): boolean {
   return status >= 500 || status === 408 || status === 429
 }
 
+/**
+ * The request for one upload. The user JWT goes in a header, except on a
+ * keepalive request, which may outlive the page: there it goes in the body,
+ * as for a beacon, so the request needs no CORS preflight.
+ */
+export function upload(
+  body: object,
+  keepalive?: boolean,
+  userJwt?: string
+): RequestInit {
+  const headers: Record<string, string> = { 'Content-Type': 'text/plain' }
+  if (userJwt && !keepalive) headers['X-CIO-User-JWT'] = userJwt
+  return {
+    keepalive,
+    headers,
+    method: 'post',
+    body: JSON.stringify(userJwt && keepalive ? { ...body, userJwt } : body),
+  }
+}
+
 export default function (config?: StandardDispatcherConfig): {
   dispatch: Dispatcher
 } {
-  function dispatch(url: string, body: object): Promise<unknown> {
-    return fetch(url, {
-      keepalive: config?.keepalive,
-      headers: { 'Content-Type': 'text/plain' },
-      method: 'post',
-      body: JSON.stringify(body),
-    }).then((res) => {
+  function dispatch(
+    url: string,
+    body: object,
+    _onRetry?: () => void,
+    userJwt?: string
+  ): Promise<unknown> {
+    return fetch(url, upload(body, config?.keepalive, userJwt)).then((res) => {
       if (isRetryableStatus(res.status)) {
         throw new Error(`Retryable response from server: ${res.status}`)
       }
