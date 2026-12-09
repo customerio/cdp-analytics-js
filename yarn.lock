@@ -781,7 +781,7 @@ __metadata:
     "@types/spark-md5": ^3.0.2
     circular-dependency-plugin: ^5.2.2
     compression-webpack-plugin: ^8.0.1
-    customerio-gist-web: 3.30.1
+    customerio-gist-web: 3.31.0
     dset: ^3.1.4
     execa: ^4.1.0
     fake-indexeddb: ^5.0.2
@@ -5458,13 +5458,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"customerio-gist-web@npm:3.30.1":
-  version: 3.30.1
-  resolution: "customerio-gist-web@npm:3.30.1"
+"customerio-gist-web@npm:3.31.0":
+  version: 3.31.0
+  resolution: "customerio-gist-web@npm:3.31.0"
   dependencies:
     "@customerio/jist": ^0.3.0
     uuid: ^14.0.0
-  checksum: 37c3b0d06a607bd20a2ecc3630754fc22a9c624edce93aa251f73f46c86cc20045f4e63100276ff1d74e80649d75c06216491b60b51abba7c347cfe2f7efb664
+  checksum: c1f178a545fd063a60258b129309360e8f492a890e1f618a8b6b73320553f5c4a8fa07e0adc9e15b7273894bcb91732fbb9fc7ca45b58da9f78155e5a5cab35d
   languageName: node
   linkType: hard
 
