@@ -1589,6 +1589,23 @@ test('resends a changed endpoint on load and on worker messages', async () => {
   await s.plugin.unload?.(Context.system(), s.analytics)
 })
 
+test('skips the permission request when permission is already granted', async () => {
+  const s = setup()
+  Object.defineProperty(Notification, 'permission', {
+    configurable: true,
+    get: () => 'granted',
+  })
+  // Safari resolves requestPermission() to 'denied' outside a user gesture,
+  // even when permission is already granted.
+  ;(Notification.requestPermission as jest.Mock).mockResolvedValue('denied')
+  await s.load()
+  await expect(s.analytics.webPush!.subscribe()).resolves.toEqual(value)
+  expect(Notification.requestPermission).not.toHaveBeenCalled()
+  expect(s.manager.subscribe).toHaveBeenCalledTimes(1)
+  Reflect.deleteProperty(Notification, 'permission')
+  await s.plugin.unload?.(Context.system(), s.analytics)
+})
+
 test('permission denial and unsupported browsers never register a worker', async () => {
   const s = setup()
   await s.load()
