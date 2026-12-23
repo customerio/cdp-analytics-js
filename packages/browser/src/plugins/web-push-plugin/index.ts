@@ -635,7 +635,10 @@ export function WebPushPlugin(settings: WebPushPluginSettings): Plugin {
         throw new Error(
           'VAPID public key must be a 65-byte uncompressed P-256 point.'
         )
-      if ((await api.requestPermission()) !== 'granted')
+      if (
+        Notification.permission !== 'granted' &&
+        (await api.requestPermission()) !== 'granted'
+      )
         throw new Error('Notification permission was not granted.')
       const trackUrl =
         settings.trackUrl ??
