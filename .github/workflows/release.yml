@@ -24,7 +24,7 @@ on:
 jobs:
   npm:
     runs-on: ubuntu-latest
-    environment: release
+    environment: ${{ github.event.inputs.dry-run != 'true' && 'release' || '' }}
     permissions:
       id-token: write
       contents: read
@@ -123,7 +123,7 @@ jobs:
 
   github:
     runs-on: ubuntu-latest
-    environment: release
+    environment: ${{ github.event.inputs.dry-run != 'true' && 'release' || '' }}
     permissions:
       id-token: write
       packages: write
