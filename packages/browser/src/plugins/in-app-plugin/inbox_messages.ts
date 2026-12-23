@@ -17,7 +17,11 @@ export interface GistInboxMessage {
   opened: boolean
 }
 
-export type InboxActionBehavior = 'openUrl' | 'dismiss' | 'openDeeplink' | 'performAction'
+export type InboxActionBehavior =
+  | 'openUrl'
+  | 'dismiss'
+  | 'openDeeplink'
+  | 'performAction'
 
 export interface InboxActionConfig {
   behavior: InboxActionBehavior
@@ -105,6 +109,24 @@ export interface InboxAPI {
    * @returns Unsubscribe function to remove the listener
    */
   onUpdates(callback: (messages: InboxMessage[]) => void): () => void
+
+  /**
+   * Subscribe to changes in the count of unopened messages, counted the way
+   * totalUnopened() counts them. Called only when the count changes, including
+   * with 0 when the user resets. Use totalUnopened() for the current count.
+   * @param callback - Function called with the new unopened count.
+   * @returns Unsubscribe function to remove the listener
+   */
+  onUnopenedCountUpdates(callback: (count: number) => void): () => void
+
+  /**
+   * Marks every message that is unopened right now as opened, one at a time,
+   * tracking each open as markOpened() does. Messages that arrive meanwhile are
+   * left alone, and it stops if the user changes.
+   * @returns Promise that resolves once every message is marked, or rejects if
+   * any of them could not be (the others stay marked)
+   */
+  markAllOpened(): Promise<void>
 }
 
 function createInboxMessage(
@@ -121,7 +143,10 @@ function createInboxMessage(
     type: gistMessage.type || '',
     topics: gistMessage.topics || [],
     trackClick: (trackedResponse?: string) => {
-      if(typeof gistMessage.deliveryId === 'undefined' || gistMessage.deliveryId === '') {
+      if (
+        typeof gistMessage.deliveryId === 'undefined' ||
+        gistMessage.deliveryId === ''
+      ) {
         return
       }
       void analyticsInstance.track(JourneysEvents.Metric, {
@@ -151,12 +176,18 @@ async function getFilteredMessages(
   if (!allMessages || !Array.isArray(allMessages)) {
     allMessages = (await gist.getInboxMessages()) as GistInboxMessage[]
   }
+  return filterMessages(topics, allMessages)
+}
 
-  if (!allMessages || !Array.isArray(allMessages)) {
+function filterMessages(
+  topics: string[],
+  messages: GistInboxMessage[] | null
+): GistInboxMessage[] {
+  if (!messages || !Array.isArray(messages)) {
     return []
   }
 
-  allMessages = allMessages.slice().sort((a, b) => {
+  const allMessages = messages.slice().sort((a, b) => {
     return new Date(b.sentAt).getTime() - new Date(a.sentAt).getTime()
   })
 
@@ -177,14 +208,55 @@ async function getFilteredMessages(
     if (!messageTopics || messageTopics.length === 0) {
       return false
     }
-    if (!hasCioTopic && messageTopics.some((topic) => topic.startsWith(CIO_TOPIC_PREFIX))) {
+    if (
+      !hasCioTopic &&
+      messageTopics.some((topic) => topic.startsWith(CIO_TOPIC_PREFIX))
+    ) {
       return false
     }
     return messageTopics.some((messageTopic) => topics.includes(messageTopic))
   })
 }
 
-export function createInboxAPI(analyticsInstance: Analytics, gist: any, topics: string[]): InboxAPI {
+async function markUnopenedOpened(gist: any, topics: string[]): Promise<void> {
+  const unopened = (await getFilteredMessages(gist, topics, null)).filter(
+    (message) => message?.opened !== true
+  )
+  const failures: unknown[] = []
+  for (const message of unopened) {
+    // Re-read gist-web's cache for the current user before each one: a
+    // message missing from it belongs to a user who has since changed (so
+    // the rest are skipped too), or was opened or removed elsewhere.
+    const current = (await gist.getInboxMessages()) as GistInboxMessage[] | null
+    const stillUnopened = current?.some(
+      (m) => m.queueId === message.queueId && m.opened !== true
+    )
+    if (!stillUnopened) continue
+
+    try {
+      await gist.updateInboxMessageOpenState(message.queueId, true)
+    } catch (error) {
+      failures.push(error)
+    }
+  }
+  if (failures.length > 0) {
+    throw new Error(
+      `Failed to mark ${failures.length} of ${
+        unopened.length
+      } inbox messages opened: ${String(failures[0])}`
+    )
+  }
+}
+
+function countUnopened(messages: GistInboxMessage[]): number {
+  return messages.filter((message) => message?.opened !== true).length
+}
+
+export function createInboxAPI(
+  analyticsInstance: Analytics,
+  gist: any,
+  topics: string[]
+): InboxAPI {
   return {
     total: async () => {
       const messages = await getFilteredMessages(gist, topics, null)
@@ -192,13 +264,13 @@ export function createInboxAPI(analyticsInstance: Analytics, gist: any, topics: 
     },
     totalUnopened: async () => {
       const messages = await getFilteredMessages(gist, topics, null)
-      return messages.filter((message) => {
-        return message?.opened !== true
-      }).length
+      return countUnopened(messages)
     },
     messages: async (): Promise<InboxMessage[]> => {
       const messages = await getFilteredMessages(gist, topics, null)
-      return messages.map((msg) => createInboxMessage(analyticsInstance, gist, msg))
+      return messages.map((msg) =>
+        createInboxMessage(analyticsInstance, gist, msg)
+      )
     },
     onUpdates: (callback: (messages: InboxMessage[]) => void): (() => void) => {
       const handler = async (gistMessages: GistInboxMessage[]) => {
@@ -225,5 +297,31 @@ export function createInboxAPI(analyticsInstance: Analytics, gist: any, topics: 
         gist.events.off('messageInboxUpdated', handler)
       }
     },
+    onUnopenedCountUpdates: (
+      callback: (count: number) => void
+    ): (() => void) => {
+      let subscribed = true
+      let lastCount: number | undefined
+      const handler = (gistMessages: GistInboxMessage[]) => {
+        // gist-web still calls a listener removed during the same dispatch.
+        if (!subscribed) return
+        try {
+          const count = countUnopened(filterMessages(topics, gistMessages))
+          if (count === lastCount) return
+          lastCount = count
+          callback(count)
+        } catch (error) {
+          console.error('Error processing inbox updates:', error)
+        }
+      }
+
+      gist.events.on('messageInboxUpdated', handler)
+
+      return () => {
+        subscribed = false
+        gist.events.off('messageInboxUpdated', handler)
+      }
+    },
+    markAllOpened: (): Promise<void> => markUnopenedOpened(gist, topics),
   }
 }
