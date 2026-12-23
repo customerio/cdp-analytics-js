@@ -24,7 +24,10 @@ import {
   flushSetUserJwt,
 } from '../core/buffer'
 import { popSnippetWindowBuffer } from '../core/buffer/snippet'
-import { pendingUserJwtCatchUps } from '../core/analytics/pending-user-jwt'
+import {
+  pendingUserJwtCatchUps,
+  signOut,
+} from '../core/analytics/pending-user-jwt'
 import { ClassicIntegrationSource } from '../plugins/ajs-destination/types'
 import { attachInspector } from '../core/inspector'
 import { Stats } from '../core/stats'
@@ -380,6 +383,10 @@ async function loadAnalytics(
   if (term.includes('ajs_')) {
     await analytics.queryString(term).catch(console.error)
   }
+
+  // A reset() made while the SDK loaded cancels the JWT's pending sign-in.
+  preInitBuffer.push(...popSnippetWindowBuffer())
+  if (preInitBuffer.getCalls('reset').length > 0) signOut(analytics)
 
   analytics.initialized = true
   analytics.emit('initialize', settings, options)
