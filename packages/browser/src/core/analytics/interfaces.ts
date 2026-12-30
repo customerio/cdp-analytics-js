@@ -97,14 +97,9 @@ export interface AnalyticsCore extends CoreAnalytics {
    */
   inbox?(...topics: string[]): InboxAPI
   /**
-   * Hands over the JWT the site's backend signed for the signed-in person, for
-   * the Customer.io In-App Plugin to send with its requests. `null` withdraws
-   * a JWT this page handed over; `reset()` signs the person out. Callable
-   * before the SDK has loaded: the JWT goes with the first request, unless a
-   * `reset()` is also waiting for the SDK to load, in which case it follows
-   * the reset. A rejected JWT reaches the plugin's `events` listener as
-   * `in-app:user-jwt-rejected`.
-   * @param jwt - The signed JWT, or null
+   * Signs in the person named by the JWT the site's backend signed and sends
+   * it with their requests. `null` withdraws it; `reset()` signs them out.
+   * Set before load, it goes with the first request, after any waiting reset.
    */
   setUserJwt?(jwt: string | null): void
 }
