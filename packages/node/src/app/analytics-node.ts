@@ -80,7 +80,7 @@ export class Analytics extends NodeEmitter implements CoreAnalytics {
     /** Set a maximum time permitted to wait before resolving. */
     timeout?: number
   } = {}): Promise<void> {
-    this._publisher.flushAfterClose(this._pendingEvents)
+    this._publisher.flushAfterClose()
     this._isClosed = true
     const promise = new Promise<void>((resolve) => {
       if (!this._pendingEvents) {

@@ -390,7 +390,7 @@ describe('CustomerioNodePlugin', () => {
             eventFactory.track(
               'Test Event',
               {
-                smallBuffer: Buffer.alloc(30 * 1024).toString(),
+                smallBuffer: 'x'.repeat(30 * 1024),
                 index: i,
               },
               { anonymousId: 'foo' }
@@ -411,6 +411,40 @@ describe('CustomerioNodePlugin', () => {
       }
     })
 
+    it('sends an event of exactly 32 KB and refuses one that is a byte bigger', async () => {
+      const { plugin: customerioPlugin } = createTestNodePlugin({
+        maxRetries: 3,
+        maxEventsInBatch: 1,
+        flushInterval: 1000,
+        writeKey: '',
+      })
+      const track = (text: string) =>
+        customerioPlugin.track(
+          new Context(
+            eventFactory.track('Test Event', { text }, { userId: 'foo' })
+          )
+        )
+      const sizeOf = (ctx: Context) =>
+        Buffer.byteLength(JSON.stringify(ctx.event))
+
+      const textSize = 32 * 1024 - sizeOf(await track(''))
+      const text =
+        '😀'.repeat(Math.floor(textSize / 4)) + 'x'.repeat(textSize % 4)
+      fetcher.mockClear()
+
+      const sent = await track(text)
+      expect(sizeOf(sent)).toBe(32 * 1024)
+      expect(sent.failedDelivery()).toBeFalsy()
+      expect(fetcher).toHaveBeenCalledTimes(1)
+
+      const refused = await track(text + 'x')
+      expect(refused.failedDelivery()).toEqual({
+        reason: new Error('Event exceeds maximum event size of 32 KB'),
+      })
+      expect(fetcher).toHaveBeenCalledTimes(1)
+      expect(jest.getTimerCount()).toBe(0)
+    })
+
     describe('flushAfterClose', () => {
       const _createTrackCtx = () =>
         new Context(
@@ -421,97 +455,38 @@ describe('CustomerioNodePlugin', () => {
           )
         )
 
-      it('sends immediately once all pending events reach the plugin, regardless of settings like batch size', async () => {
-        const _createTrackCtx = () =>
-          new Context(
-            eventFactory.track(
-              'test event',
-              { foo: 'bar' },
-              { userId: 'foo-user-id' }
-            )
-          )
-
+      it('sends events that are already in the batch immediately', () => {
         const { plugin: customerioPlugin, publisher } = createTestNodePlugin({
           maxRetries: 3,
           maxEventsInBatch: 20,
           flushInterval: 1000,
           writeKey: '',
         })
+        const contexts = range(3).map(_createTrackCtx)
 
-        publisher.flushAfterClose(3)
-
-        void customerioPlugin.track(_createTrackCtx())
-        void customerioPlugin.track(_createTrackCtx())
+        contexts.forEach((ctx) => customerioPlugin.track(ctx))
         expect(fetcher).toHaveBeenCalledTimes(0)
-        void customerioPlugin.track(_createTrackCtx())
-        expect(fetcher).toBeCalledTimes(1)
+        publisher.flushAfterClose()
+        expect(fetcher).toHaveBeenCalledTimes(1)
+        validateFetcherInputs(...contexts)
       })
 
-      it('continues to flush on each event if batch size is 1', async () => {
-        const { plugin: customerioPlugin, publisher } = createTestNodePlugin({
-          maxRetries: 3,
-          maxEventsInBatch: 1,
-          flushInterval: 1000,
-          writeKey: '',
-        })
-
-        publisher.flushAfterClose(3)
-
-        void customerioPlugin.track(_createTrackCtx())
-        void customerioPlugin.track(_createTrackCtx())
-        void customerioPlugin.track(_createTrackCtx())
-        expect(fetcher).toBeCalledTimes(3)
-      })
-
-      it('sends immediately once there are no pending items, even if pending events exceeds batch size', async () => {
+      it('sends events that arrive together after close in batches, without waiting for the flush interval', () => {
         const { plugin: customerioPlugin, publisher } = createTestNodePlugin({
           maxRetries: 3,
           maxEventsInBatch: 3,
           flushInterval: 1000,
           writeKey: '',
         })
+        const contexts = range(5).map(_createTrackCtx)
 
-        publisher.flushAfterClose(5)
-        range(3).forEach(() => customerioPlugin.track(_createTrackCtx()))
+        publisher.flushAfterClose()
+        contexts.forEach((ctx) => customerioPlugin.track(ctx))
         expect(fetcher).toHaveBeenCalledTimes(1)
-        range(2).forEach(() => customerioPlugin.track(_createTrackCtx()))
+        validateFetcherInputs(...contexts.slice(0, 3))
+        jest.advanceTimersByTime(1)
         expect(fetcher).toHaveBeenCalledTimes(2)
-      })
-
-      it('works if there are previous items in the batch', async () => {
-        const { plugin: customerioPlugin, publisher } = createTestNodePlugin({
-          maxRetries: 3,
-          maxEventsInBatch: 7,
-          flushInterval: 1000,
-          writeKey: '',
-        })
-
-        range(3).forEach(() => customerioPlugin.track(_createTrackCtx())) // should not flush
-        expect(fetcher).toHaveBeenCalledTimes(0)
-        publisher.flushAfterClose(5)
-        expect(fetcher).toHaveBeenCalledTimes(0)
-        range(2).forEach(() => customerioPlugin.track(_createTrackCtx()))
-        expect(fetcher).toHaveBeenCalledTimes(1)
-      })
-
-      it('works if there are previous items in the batch AND pending items > batch size', async () => {
-        const { plugin: customerioPlugin, publisher } = createTestNodePlugin({
-          maxRetries: 3,
-          maxEventsInBatch: 7,
-          flushInterval: 1000,
-          writeKey: '',
-        })
-
-        range(3).forEach(() => customerioPlugin.track(_createTrackCtx())) // should not flush
-        expect(fetcher).toHaveBeenCalledTimes(0)
-        publisher.flushAfterClose(10)
-        expect(fetcher).toHaveBeenCalledTimes(0)
-        range(4).forEach(() => customerioPlugin.track(_createTrackCtx())) // batch is full, send.
-        expect(fetcher).toHaveBeenCalledTimes(1)
-        range(2).forEach(() => customerioPlugin.track(_createTrackCtx()))
-        expect(fetcher).toBeCalledTimes(1)
-        void customerioPlugin.track(_createTrackCtx()) // pending items limit has been reached, send.
-        expect(fetcher).toBeCalledTimes(2)
+        validateFetcherInputs(...contexts.slice(3))
       })
     })
   })
