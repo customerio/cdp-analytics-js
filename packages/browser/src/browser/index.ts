@@ -1,6 +1,7 @@
 import { getProcessEnv } from '../lib/get-process-env'
 import { getCDN, setGlobalCDNUrl } from '../lib/parse-cdn'
 
+import { backoff, sleep } from '@customerio/cdp-analytics-core'
 import { fetch } from '../lib/fetch'
 import { Analytics, AnalyticsSettings, InitOptions } from '../core/analytics'
 import { Context } from '../core/context'
@@ -13,6 +14,7 @@ import { pageEnrichment } from '../plugins/page-enrichment'
 import { remoteLoader, RemotePlugin } from '../plugins/remote-loader'
 import type { RoutingRule } from '../plugins/routing-middleware'
 import { customerio, CustomerioSettings } from '../plugins/customerio'
+import { isRetryableStatus } from '../plugins/customerio/fetch-dispatcher'
 import { validation } from '../plugins/validation'
 import {
   AnalyticsBuffered,
@@ -85,13 +87,26 @@ export interface AnalyticsBrowserSettings extends AnalyticsSettings {
   cdnURL?: string
 }
 
+const MAX_SETTINGS_RETRIES = 2
+
+// Network errors aren't retried. A request stopped by an ad blocker looks like
+// one, and code that awaits load() would wait out every retry before it fails.
+async function fetchSettings(url: string, attempt = 0): Promise<Response> {
+  const res = await fetch(url)
+  if (attempt === MAX_SETTINGS_RETRIES || !isRetryableStatus(res.status)) {
+    return res
+  }
+  await sleep(backoff({ attempt }))
+  return fetchSettings(url, attempt + 1)
+}
+
 export function loadLegacySettings(
   writeKey: string,
   cdnURL?: string
 ): Promise<LegacySettings> {
   const baseUrl = cdnURL ?? getCDN()
 
-  return fetch(`${baseUrl}/v1/projects/${writeKey}/settings`)
+  return fetchSettings(`${baseUrl}/v1/projects/${writeKey}/settings`)
     .then((res) => {
       if (!res.ok) {
         return res.text().then((errorResponseMessage) => {

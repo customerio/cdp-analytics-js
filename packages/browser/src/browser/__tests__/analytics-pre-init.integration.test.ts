@@ -38,6 +38,7 @@ describe('Pre-initialization', () => {
 
   beforeEach(() => {
     setGlobalCDNUrl(undefined as any)
+    jest.mocked(unfetch).mockReset()
     mockFetchSettingsSuccessResponse()
     ;(window as any).analytics = undefined
   })
@@ -136,6 +137,90 @@ describe('Pre-initialization', () => {
       AnalyticsBrowser.load({ writeKey: 'abc' })
       await sleep(500)
       expect(consoleSpy).toBeCalled()
+    })
+  })
+
+  describe('Settings retries', () => {
+    const requestsTo = (path: string) =>
+      jest
+        .mocked(unfetch)
+        .mock.calls.filter(([url]) => String(url).endsWith(path))
+
+    const settle = () => new Promise((resolve) => setImmediate(resolve))
+
+    beforeEach(() => {
+      jest.useFakeTimers({ doNotFake: ['setImmediate'] })
+    })
+
+    afterEach(() => {
+      jest.useRealTimers()
+    })
+
+    test('events tracked before load are sent once, in order, when settings load on the third try', async () => {
+      jest
+        .mocked(unfetch)
+        .mockImplementationOnce(() => Factory.createError({ status: 503 }))
+        .mockImplementationOnce(() => Factory.createError({ status: 503 }))
+
+      const ajsBrowser = AnalyticsBrowser.load({ writeKey })
+      const calls = [ajsBrowser.track('first'), ajsBrowser.track('second')]
+      await settle()
+      jest.advanceTimersByTime(1000)
+      await settle()
+      jest.advanceTimersByTime(2000)
+      jest.useRealTimers()
+      await Promise.all([ajsBrowser, ...calls])
+
+      expect(requestsTo('/settings')).toHaveLength(3)
+      expect(
+        requestsTo('/t').map(([, init]) => JSON.parse(String(init?.body)).event)
+      ).toEqual(['first', 'second'])
+    })
+
+    test('waits 0.5-1s, then 1-2s, and fails after the third temporary error', async () => {
+      mockFetchSettingsErrorResponse({
+        status: 503,
+        text: () => Promise.resolve('unavailable'),
+      })
+
+      const failure = expect(
+        AnalyticsBrowser.load({ writeKey })
+      ).rejects.toThrow('unavailable')
+      await settle()
+      jest.advanceTimersByTime(499)
+      await settle()
+      expect(requestsTo('/settings')).toHaveLength(1)
+      jest.advanceTimersByTime(501)
+      await settle()
+      expect(requestsTo('/settings')).toHaveLength(2)
+
+      jest.advanceTimersByTime(999)
+      await settle()
+      expect(requestsTo('/settings')).toHaveLength(2)
+      jest.advanceTimersByTime(1001)
+      await failure
+      expect(requestsTo('/settings')).toHaveLength(3)
+    })
+
+    test('a refused key is not retried', async () => {
+      mockFetchSettingsErrorResponse({
+        status: 404,
+        text: () => Promise.resolve('not found'),
+      })
+
+      await expect(AnalyticsBrowser.load({ writeKey })).rejects.toThrow(
+        'not found'
+      )
+      expect(requestsTo('/settings')).toHaveLength(1)
+    })
+
+    test('a request that never gets an answer is not retried', async () => {
+      jest.mocked(unfetch).mockRejectedValue(new TypeError('Failed to fetch'))
+
+      await expect(AnalyticsBrowser.load({ writeKey })).rejects.toThrow(
+        'Failed to fetch'
+      )
+      expect(requestsTo('/settings')).toHaveLength(1)
     })
   })
 
