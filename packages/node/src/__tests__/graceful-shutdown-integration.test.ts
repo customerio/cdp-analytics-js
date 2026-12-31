@@ -237,5 +237,80 @@ describe('Ability for users to exit without losing events', () => {
       expect(calls.length).toBe(1)
       expect(calls[0].body.batch.length).toBe(2)
     })
+
+    describe('sending without waiting for the flush interval', () => {
+      let analytics: Analytics
+      beforeEach(() => {
+        fetcher.mockClear()
+        analytics = new Analytics({ writeKey: 'foo', maxEventsInBatch: 2 })
+      })
+      const waitForSentEvents = async (count: number) => {
+        const getSentEvents = () =>
+          _helpers.getFetchCalls().flatMap(({ body }) => body.batch)
+        for (let i = 0; i < 50 && getSentEvents().length < count; i++) {
+          await sleep(10)
+        }
+        expect(getSentEvents()).toHaveLength(count)
+      }
+      const createHold = () => {
+        let release!: () => void
+        const held = new Promise<void>((resolve) => (release = resolve))
+        return { held, release }
+      }
+      const holdNextResponse = () => {
+        const { held, release } = createHold()
+        fetcher.mockReturnValueOnce(held.then(() => createSuccess()))
+        return release
+      }
+
+      test('should send the waiting batch while a request is in flight', async () => {
+        const releaseResponse = holdNextResponse()
+        _helpers.makeTrackCall(analytics)
+        _helpers.makeTrackCall(analytics)
+        _helpers.makeTrackCall(analytics)
+        await waitForSentEvents(2)
+
+        const closed = analytics.closeAndFlush()
+        await waitForSentEvents(3)
+        releaseResponse()
+        await closed
+      })
+
+      test('should send an event that leaves a plugin after close while a request is in flight', async () => {
+        const releaseResponse = holdNextResponse()
+        const { held, release: releaseEvent } = createHold()
+        await analytics.register({
+          ...testPlugin,
+          type: 'before',
+          track: async (ctx) => {
+            if (ctx.event.event === 'Held') await held
+            return ctx
+          },
+        })
+        _helpers.makeTrackCall(analytics)
+        _helpers.makeTrackCall(analytics)
+        analytics.track({ userId: 'foo', event: 'Held' })
+        await waitForSentEvents(2)
+
+        const closed = analytics.closeAndFlush()
+        releaseEvent()
+        await waitForSentEvents(3)
+        releaseResponse()
+        await closed
+      })
+
+      test('should send an event tracked with a refused one right before close', async () => {
+        analytics.track({
+          userId: 'foo',
+          event: 'Too Big',
+          properties: { text: 'x'.repeat(32 * 1024) },
+        })
+        _helpers.makeTrackCall(analytics)
+
+        const closed = analytics.closeAndFlush()
+        await waitForSentEvents(1)
+        await closed
+      })
+    })
   })
 })

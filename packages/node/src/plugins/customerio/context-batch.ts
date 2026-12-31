@@ -1,3 +1,4 @@
+import { Buffer } from 'buffer'
 import { v4 as uuid } from '@lukeed/uuid'
 import type { Context } from '../../app/context'
 import { CustomerioEvent } from '../../app/types'
@@ -53,7 +54,7 @@ export class ContextBatch {
   }
 
   private calculateSize(ctx: Context): number {
-    return encodeURI(JSON.stringify(ctx.event)).split(/%..|i/).length
+    return Buffer.byteLength(JSON.stringify(ctx.event))
   }
 
   getEvents(): CustomerioEvent[] {
