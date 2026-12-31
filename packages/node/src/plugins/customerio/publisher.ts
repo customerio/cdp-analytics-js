@@ -111,8 +111,7 @@ export class Publisher {
   flushAfterClose() {
     // Events still in plugins are sent as they come in.
     this._flushInterval = 0
-    if (!this._batch) return
-    this.send(this._batch).catch(noop)
+    if (this._batch?.length) this.send(this._batch).catch(noop)
     this.clearBatch()
   }
 

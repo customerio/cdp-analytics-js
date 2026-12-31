@@ -488,6 +488,24 @@ describe('CustomerioNodePlugin', () => {
         expect(fetcher).toHaveBeenCalledTimes(2)
         validateFetcherInputs(...contexts.slice(3))
       })
+
+      it('sends nothing if the only event could not be serialized', () => {
+        const { plugin: customerioPlugin, publisher } = createTestNodePlugin({
+          maxRetries: 3,
+          maxEventsInBatch: 20,
+          flushInterval: 1000,
+          writeKey: '',
+        })
+        const properties: Record<string, any> = {}
+        properties.self = properties
+        const context = new Context(
+          eventFactory.track('test event', properties, { userId: 'foo' })
+        )
+
+        expect(() => customerioPlugin.track(context)).toThrow(TypeError)
+        publisher.flushAfterClose()
+        expect(fetcher).not.toHaveBeenCalled()
+      })
     })
   })
 

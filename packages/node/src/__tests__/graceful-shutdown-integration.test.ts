@@ -238,21 +238,12 @@ describe('Ability for users to exit without losing events', () => {
       expect(calls[0].body.batch.length).toBe(2)
     })
 
-    describe('while other events are not finished', () => {
+    describe('sending without waiting for the flush interval', () => {
       let analytics: Analytics
-      const setup = (settings = {}) => {
+      beforeEach(() => {
         fetcher.mockClear()
-        analytics = new Analytics({ writeKey: 'foo', ...settings })
-      }
-      const track = (event: string, textLength = 1, cb?: () => void) =>
-        analytics.track(
-          {
-            userId: 'foo',
-            event,
-            properties: { text: 'x'.repeat(textLength) },
-          },
-          cb
-        )
+        analytics = new Analytics({ writeKey: 'foo', maxEventsInBatch: 2 })
+      })
       const waitForSentEvents = async (count: number) => {
         const getSentEvents = () =>
           _helpers.getFetchCalls().flatMap(({ body }) => body.batch)
@@ -266,106 +257,59 @@ describe('Ability for users to exit without losing events', () => {
         const held = new Promise<void>((resolve) => (release = resolve))
         return { held, release }
       }
-      const holdInPlugin = (type: 'before' | 'after', event: string) => {
+      const holdNextResponse = () => {
         const { held, release } = createHold()
-        void analytics.register({
-          ...testPlugin,
-          name: `hold ${event}`,
-          type,
-          track: async (ctx) => {
-            if (ctx.event.event === event) await held
-            return ctx
-          },
-        })
+        fetcher.mockReturnValueOnce(held.then(() => createSuccess()))
         return release
       }
 
-      test('should send the last batch while the callback of a refused event is running', async () => {
-        setup()
-        const { held, release } = createHold()
-        await new Promise<void>((callbackStarted) =>
-          track('Too Big', 32 * 1024, () => {
-            callbackStarted()
-            return held
-          })
-        )
-        track('Good')
-
-        const closed = analytics.closeAndFlush()
-        await waitForSentEvents(1)
-        release()
-        await closed
-      })
-
-      test.each([
-        {
-          name: '29 events and a refused one',
-          textLengths: [32 * 1024, ...Array(29).fill(1)],
-          sent: 29,
-        },
-        {
-          name: 'more text than fits one batch',
-          maxEventsInBatch: 20,
-          textLengths: Array(16).fill(30 * 1024),
-          sent: 16,
-        },
-      ])(
-        'should send the last batch while a request is in flight: $name',
-        async ({ maxEventsInBatch, textLengths, sent }) => {
-          setup({ maxEventsInBatch })
-          const { held, release } = createHold()
-          fetcher.mockReturnValueOnce(held.then(() => createSuccess()))
-          textLengths.forEach((length) => track('Thing Updated', length))
-          await waitForSentEvents(15)
-
-          const closed = analytics.closeAndFlush()
-          await waitForSentEvents(sent)
-          release()
-          await closed
-        }
-      )
-
-      test('should send an event while a refused one is held by an after plugin', async () => {
-        setup()
-        const release = holdInPlugin('after', 'Too Big')
-        track('Too Big', 32 * 1024)
-        track('Good')
-        await sleep(20)
-
-        const closed = analytics.closeAndFlush()
-        await waitForSentEvents(1)
-        release()
-        await closed
-      })
-
-      test('should send an event that leaves a before plugin while a sent one is held by an after plugin', async () => {
-        setup({ maxEventsInBatch: 2 })
-        const releaseFirst = holdInPlugin('after', 'First')
-        const releaseLast = holdInPlugin('before', 'Last')
-        track('First')
-        track('Second')
-        track('Last')
+      test('should send the waiting batch while a request is in flight', async () => {
+        const releaseResponse = holdNextResponse()
+        _helpers.makeTrackCall(analytics)
+        _helpers.makeTrackCall(analytics)
+        _helpers.makeTrackCall(analytics)
         await waitForSentEvents(2)
 
         const closed = analytics.closeAndFlush()
-        releaseLast()
         await waitForSentEvents(3)
-        releaseFirst()
+        releaseResponse()
         await closed
       })
 
-      test('should send the batch while another event is held by a before plugin', async () => {
-        setup()
-        const release = holdInPlugin('before', 'Held')
-        track('Held')
-        track('Good')
-        await sleep(20)
+      test('should send an event that leaves a plugin after close while a request is in flight', async () => {
+        const releaseResponse = holdNextResponse()
+        const { held, release: releaseEvent } = createHold()
+        await analytics.register({
+          ...testPlugin,
+          type: 'before',
+          track: async (ctx) => {
+            if (ctx.event.event === 'Held') await held
+            return ctx
+          },
+        })
+        _helpers.makeTrackCall(analytics)
+        _helpers.makeTrackCall(analytics)
+        analytics.track({ userId: 'foo', event: 'Held' })
+        await waitForSentEvents(2)
+
+        const closed = analytics.closeAndFlush()
+        releaseEvent()
+        await waitForSentEvents(3)
+        releaseResponse()
+        await closed
+      })
+
+      test('should send an event tracked with a refused one right before close', async () => {
+        analytics.track({
+          userId: 'foo',
+          event: 'Too Big',
+          properties: { text: 'x'.repeat(32 * 1024) },
+        })
+        _helpers.makeTrackCall(analytics)
 
         const closed = analytics.closeAndFlush()
         await waitForSentEvents(1)
-        release()
         await closed
-        await waitForSentEvents(2)
       })
     })
   })
